@@ -15,7 +15,7 @@ description: >-
   matched on .code, db.ai inference, and the sharp edges that trip agents.
 license: MIT
 metadata:
-  strata-core-rev: "87fa1a9c3566a737ae99f9058aaf573da3019d78"
+  strata-core-rev: "991799c3143797639b19c3306eda1a1f797e3ee1"
   cli-version-range: "1.x"
   stratadb-version-range: "1.x"
 ---
@@ -68,7 +68,7 @@ One namespace per primitive, plus the control plane and the escape hatch:
 
 | Namespace | For | Key calls |
 |---|---|---|
-| `db.kv` | opaque values by key (`str`/`bytes` in, `bytes` out) | `put`, `get`, `exists`, `delete`, `put_many`, `get_many`, `keys(prefix=)`, `history` |
+| `db.kv` | opaque values by key (`str`/`bytes` in, `bytes` out) | `put`, `get`, `exists`, `delete`, `put_many`, `get_many` (takes either clock, stratadb >= 1.2.8), `keys(prefix=)`, `history` |
 | `db.json` | structured documents, addressed by path | `set(key, doc)` or `set(key, "$.field", v)`, `get(key, "$.field")`, `set_many`, `keys(prefix=)`, `scan`, `history` |
 | `db.vectors` | embeddings + metadata, similarity search | `create_collection(name, dimension=, metric=, embedding_model=)`, `upsert(coll, key, vec \| text=)`, `query(coll, vec \| text=, k=, filter=)`, `set_embedding_model`, `update_embedding`, `keys`, `history` |
 | `db.events` | append-only, hash-chained log | `append(type, payload)`, `get(seq)`, `range(start=)`, `range_by_time`, `len()`, `verify_chain()` |
@@ -163,12 +163,14 @@ raises `invalid_argument.sdk.as_of_kind`, which names the argument you wanted.
 History rows carry `committed_at` too, and `stratadb.to_micros` /
 `stratadb.to_datetime` convert in both directions (`None` passes through).
 
-`as_of_time` **does not clamp**: an instant outside the branch's dated history
-raises `HistoryUnavailableError`
-(`history_unavailable.engine.persistence_history`) at *both* ends — so
-`as_of_time=datetime.now()` is an error, not "latest". Read current state by
-passing no clock at all. The dated window is only as wide as the database's own
-history, and pre-1.2.1 commits report `committed_at is None`. Separately,
+**Neither clock clamps**: a point outside the branch's history raises
+`HistoryUnavailableError` at *both* ends, and `stratadb >= 1.2.8` names the end
+it missed — `history_unavailable.engine.after_latest_commit` (so
+`as_of_time=datetime.now()` is an error, not "latest") or
+`…before_first_commit`. Read current state by passing no clock at all. The
+dated window is only as wide as the database's own history, and pre-1.2.1
+commits report `committed_at is None` (an `as_of_time` among those is
+`…undated_history`: use `as_of`). Separately,
 `event.timestamp` is the event's own **occurrence** time (µs) and the axis
 `db.events.range_by_time()` walks — a third thing again, not a commit clock.
 Patterns: the `strata-branching` and `strata-time-travel` skills.
@@ -207,13 +209,15 @@ Codes you will actually meet:
 | `failed_precondition.sdk.fork_not_supported` | the handle was used after `os.fork()` — open a fresh handle in the child |
 | `not_found.engine.branch` | `db.at(branch=...)` names a branch that does not exist — check `db.branches.list()` |
 | `already_exists.engine.branch` | the fork/create name is taken |
-| `history_unavailable.engine.persistence_history` | `as_of`, `as_of_time`, history, or a fork anchor outside the retained/dated window — including `as_of_time=now` |
+| `history_unavailable.engine.after_latest_commit` | `as_of`, `as_of_time`, or a fork anchor past the branch's latest commit — including `as_of_time=now`. Pass no clock to read latest (stratadb >= 1.2.8) |
+| `history_unavailable.engine.before_first_commit` | the same, before the branch's first commit — pick a later point (stratadb >= 1.2.8) |
+| `history_unavailable.engine.persistence_history` | history that was pruned. Before 1.2.8 it also covered the two rows above, so catch `HistoryUnavailableError` rather than one code |
 | `invalid_argument.executor.as_of_conflict` | both clocks in one call — pass `as_of` or `as_of_time`, not both |
 | `invalid_argument.sdk.as_of_kind` | a `datetime` passed to `as_of` — that is `as_of_time`'s argument |
 | `conflict.engine.promotion` | a `strict` `merge()` hit a conflict and changed nothing — `preview()`, resolve on the source, or `strategy="source_wins"`. `retry_policy` is `after_state_change`: retry only after resolving, never as a loop |
 | `invalid_argument.engine.branch_point` | `preview()`/`merge()` between branches with no shared fork lineage (e.g. a `create()`d root) |
 | `failed_precondition.engine.writer_lock` | `ipc="off"` open of a path another handle owns — close it, or open with the default `ipc="host"` and broker in (engine 1.2.3; it was `unavailable.engine.persistence`) |
-| `failed_precondition.engine.branch_has_children` | `db.branches.delete()` on a branch another branch was forked from — delete the fork first (durable databases) |
+| `failed_precondition.engine.branch_has_children` | `db.branches.delete()` on a branch another branch was forked from, on a durable database with stratadb 1.2.3 to 1.2.7 — delete the fork first. From 1.2.8 the source deletes and the fork keeps its data |
 | `unavailable.executor.ipc_transport` | the owner this handle brokered to has closed — reopen the database (see below) |
 | `inference.missing_api_key` | a cloud `db.ai` call with no provider key (`FailedPreconditionError`) |
 | `unsupported.sdk.state_removed` | `db.state` was removed in V1 — use `db.kv` or `db.json` |
