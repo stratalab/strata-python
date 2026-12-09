@@ -146,6 +146,28 @@ def test_every_registry_class_has_a_typed_subclass():
     assert classes - set(errors._ERROR_CLASSES) == set()
 
 
+def test_out_of_history_codes_stay_in_the_history_unavailable_class():
+    # strata-core 1.2.8 split three codes out of `persistence_history`, which
+    # now means history that was really pruned. The class did not move, so
+    # `except HistoryUnavailableError` keeps catching all four. Read from the
+    # registry because `undated_history` needs commits with no recorded instant
+    # (pre-1.2.1, or lost to a crash), which a fresh database cannot have.
+    registry = json.loads((ROOT / "idl" / "v1" / "errors.json").read_text(encoding="utf-8"))
+    by_code = {entry["code"]: entry for entry in registry["errors"]}
+    for detail in ("persistence_history", "before_first_commit", "after_latest_commit", "undated_history"):
+        entry = by_code[f"history_unavailable.engine.{detail}"]
+        exc = errors.error_from_status(
+            {
+                "class": entry["class"],
+                "code": entry["code"],
+                "message": entry["message"],
+                "retry_policy": entry["retry_policy"],
+            }
+        )
+        assert isinstance(exc, errors.HistoryUnavailableError), detail
+        assert exc.code == entry["code"]
+
+
 def test_format_version_is_a_permanent_precondition():
     # strata-core 1.2.6 added this for the downgrade direction: a database
     # written by a newer Strata than the runtime opening it. Non-retryable —

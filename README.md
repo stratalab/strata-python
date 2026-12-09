@@ -185,7 +185,9 @@ logical commit timeline (a counter, never a date) that `as_of` addresses;
 addresses and `stratadb.to_datetime` formats. `as_of_time` takes a `datetime`,
 a `date`, an ISO 8601 string, or raw epoch microseconds; it refuses rather than
 clamps outside the branch's dated history (so `datetime.now()` raises — omit
-both clocks to read the latest). Passing both raises
+both clocks to read the latest). The `HistoryUnavailableError` names the end it
+missed: `history_unavailable.engine.after_latest_commit` or
+`…before_first_commit`. Passing both clocks raises
 `invalid_argument.executor.as_of_conflict`.
 
 `merge` carries the key-value, JSON, and vector changes a fork made since its

@@ -108,7 +108,13 @@ class AmbiguousCommitError(StrataError):
 
 
 class HistoryUnavailableError(StrataError):
-    """The requested point in time is outside the retained history window."""
+    """The requested time or version is outside the branch's readable history.
+
+    The code says why (engine 1.2.8): ``…before_first_commit``,
+    ``…after_latest_commit``, ``…undated_history`` (a wall-clock instant among
+    commits that record none), or ``…persistence_history`` for history that was
+    pruned.
+    """
 
 
 class UnsupportedError(StrataError):

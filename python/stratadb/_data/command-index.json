@@ -1137,15 +1137,15 @@
       "op": "fork_at_timestamp",
       "kind": "mutation.create",
       "title": "Fork branch at timestamp",
-      "summary": "Fork a new branch from a retained source timestamp.",
-      "description": "Forks a new branch anchored at a retained source timestamp (microseconds, on Strata's logical commit clock). The engine resolves the timestamp to the covering retained commit; the returned parent lineage records both the fork timestamp and the resolved fork version. A timestamp outside retained history fails with `history_unavailable.engine.persistence_history`.\n\nThis command has no dedicated CLI verb: the CLI expresses it as `strata branch fork <SOURCE> <BRANCH> --timestamp <TIMESTAMP>` (one shared `branch fork` verb routes to all three fork commands, so only `branch.fork` owns the CLI path). It remains fully reachable through the generic wire surface — `strata command run`, MCP, and SDKs.\n\nSuccessful mutations return an acknowledgement of the outcome: for a state-changing write, the affected target with the mutation effect and commit facts; for mutations that produce a domain result (such as a branch or a promotion outcome), that result object.",
+      "summary": "Fork a new branch from a retained source commit timestamp.",
+      "description": "Forks a new branch anchored at a retained position on the source's logical commit timeline: the `timestamp` from a write receipt or `history` output. It is a per-commit counter, not the `version`, not the wall-clock `committed_at` beside it, and never a calendar date. The engine resolves the timestamp to the covering retained commit; the returned parent lineage records both the fork timestamp and the resolved fork version. A timestamp before the source's first commit fails with `history_unavailable.engine.before_first_commit`, and one after its latest commit with `history_unavailable.engine.after_latest_commit` rather than forking the current state; `history_unavailable.engine.persistence_history` is reserved for history a retention policy pruned.\n\nThis command has no dedicated CLI verb: the CLI expresses it as `strata branch fork <SOURCE> <BRANCH> --timestamp <TIMESTAMP>` (one shared `branch fork` verb routes to all three fork commands, so only `branch.fork` owns the CLI path). It remains fully reachable through the generic wire surface — `strata command run`, MCP, and SDKs.\n\nSuccessful mutations return an acknowledgement of the outcome: for a state-changing write, the affected target with the mutation effect and commit facts; for mutations that produce a domain result (such as a branch or a promotion outcome), that result object.",
       "docs": "/docs/branch/fork_at_timestamp",
       "cli": {
         "surface": "wire"
       },
       "mcp": {
         "name": "strata_branch_fork_at_timestamp",
-        "description": "Use this when the user wants to branch from an existing branch as of a point in time."
+        "description": "Use this when the user wants to branch from an existing branch as of an earlier commit, named by its commit timestamp."
       },
       "feature": "core",
       "access": "write",
@@ -1184,6 +1184,14 @@
         {
           "code": "history_unavailable.engine.persistence_history",
           "docs": "https://stratadb.org/e/history_unavailable.engine.persistence_history"
+        },
+        {
+          "code": "history_unavailable.engine.before_first_commit",
+          "docs": "https://stratadb.org/e/history_unavailable.engine.before_first_commit"
+        },
+        {
+          "code": "history_unavailable.engine.after_latest_commit",
+          "docs": "https://stratadb.org/e/history_unavailable.engine.after_latest_commit"
         }
       ],
       "fixtures": {
@@ -1205,7 +1213,7 @@
       "kind": "mutation.create",
       "title": "Fork branch at version",
       "summary": "Fork a new branch from a retained source commit version.",
-      "description": "Forks a new branch anchored at a retained commit version of the source branch, giving time-travel semantics: the new branch sees exactly the data visible at that version. A version outside retained history fails with `history_unavailable.engine.persistence_history`.\n\nThis command has no dedicated CLI verb: the CLI expresses it as `strata branch fork <SOURCE> <BRANCH> --version <VERSION>` (one shared `branch fork` verb routes to all three fork commands, so only `branch.fork` owns the CLI path). It remains fully reachable through the generic wire surface — `strata command run`, MCP, and SDKs.\n\nSuccessful mutations return an acknowledgement of the outcome: for a state-changing write, the affected target with the mutation effect and commit facts; for mutations that produce a domain result (such as a branch or a promotion outcome), that result object.",
+      "description": "Forks a new branch anchored at a retained commit version of the source branch, giving time-travel semantics: the new branch sees exactly the data visible at that version. A version before the source's first commit (version 0, for example) fails with `history_unavailable.engine.before_first_commit`, and one after its latest commit fails with `history_unavailable.engine.after_latest_commit` rather than forking the current state. `history_unavailable.engine.persistence_history` is returned instead when a retention policy pruned the history, when the source has no commits, or when the source's timeline cannot vouch for where the branch began.\n\nThis command has no dedicated CLI verb: the CLI expresses it as `strata branch fork <SOURCE> <BRANCH> --version <VERSION>` (one shared `branch fork` verb routes to all three fork commands, so only `branch.fork` owns the CLI path). It remains fully reachable through the generic wire surface — `strata command run`, MCP, and SDKs.\n\nSuccessful mutations return an acknowledgement of the outcome: for a state-changing write, the affected target with the mutation effect and commit facts; for mutations that produce a domain result (such as a branch or a promotion outcome), that result object.",
       "docs": "/docs/branch/fork_at_version",
       "cli": {
         "surface": "wire"
@@ -1251,6 +1259,14 @@
         {
           "code": "history_unavailable.engine.persistence_history",
           "docs": "https://stratadb.org/e/history_unavailable.engine.persistence_history"
+        },
+        {
+          "code": "history_unavailable.engine.before_first_commit",
+          "docs": "https://stratadb.org/e/history_unavailable.engine.before_first_commit"
+        },
+        {
+          "code": "history_unavailable.engine.after_latest_commit",
+          "docs": "https://stratadb.org/e/history_unavailable.engine.after_latest_commit"
         }
       ],
       "fixtures": {
@@ -1258,6 +1274,22 @@
         "response": "responses/v1/branches/fork_at_version.json",
         "setup": [
           "requests/v1/kv/put.json"
+        ],
+        "error_cases": [
+          {
+            "setup": [
+              "requests/v1/kv/put.json"
+            ],
+            "request": "requests/v1/branches/fork_at_version_after_latest_commit.json",
+            "expected_error": "responses/v1/errors/branches/fork_at_version_after_latest_commit.json"
+          },
+          {
+            "setup": [
+              "requests/v1/kv/put.json"
+            ],
+            "request": "requests/v1/branches/fork_at_version_before_first_commit.json",
+            "expected_error": "responses/v1/errors/branches/fork_at_version_before_first_commit.json"
+          }
         ]
       },
       "source": {
@@ -1947,7 +1979,7 @@
       "kind": "read.page",
       "title": "Read event sequence range",
       "summary": "Read a range of events by sequence number.",
-      "description": "Reads events from the selected branch and space by sequence range. The start sequence is inclusive and the optional end sequence is exclusive; reverse direction returns the same `[start_seq, end_seq)` window in descending order (newest first). An optional event type narrows the results.\n\nPaginated responses use opaque cursors. Clients should pass the returned cursor back to the same command shape and must not parse cursor contents.",
+      "description": "Reads events from the selected branch and space by sequence range. The start sequence is inclusive and the optional end sequence is exclusive; reverse direction returns the same `[start_seq, end_seq)` window in descending order (newest first). An optional event type narrows the results.\n\nThis command reads the latest log and takes no `as_of`. To read the log as of an earlier commit, page through `event.list` with `as_of` (or `as_of_time`) and its `after_sequence` cursor; it reads oldest first, and there is no newest-first read as of a commit. Do not bound this command's `end_seq` by an as-of `event.count`: force-deleting a space restarts its sequence numbers, so after that the same numbers name events of the new log.\n\nPaginated responses use opaque cursors. Clients should pass the returned cursor back to the same command shape and must not parse cursor contents.",
       "docs": "/docs/event/range",
       "cli": {
         "path": [
@@ -6180,7 +6212,7 @@
       "kind": "batch.itemwise_read",
       "title": "Batch get JSON values",
       "summary": "Read multiple JSON values by document and path.",
-      "description": "Reads several document/path entries and returns positional item results. Each item records whether the value was found and includes version metadata when present.\n\nWith `as_of` (a position on the logical commit timeline) or `as_of_time` (a wall-clock instant), every entry is read as of that one position, so a batch can hydrate the documents a version-pinned read named — a graph query at a version, say — without mixing in later state. Entries keep their order, a repeated entry is answered again, and a document absent at that position is a miss. An instant outside the branch's recorded history fails the whole batch with `history_unavailable.engine.persistence_history` rather than answering from the latest state; setting both clocks at once is refused.\n\nItemwise batches return one positional item result per input item. The outer batch status summarizes whether all, some, or none of the items succeeded.",
+      "description": "Reads several document/path entries and returns positional item results. Each item records whether the value was found and includes version metadata when present.\n\nWith `as_of` (a position on the logical commit timeline) or `as_of_time` (a wall-clock instant), every entry is read as of that one position, so a batch can hydrate the documents a version-pinned read named — a graph query at a version, say — without mixing in later state. Entries keep their order, a repeated entry is answered again, and a document absent at that position is a miss. An instant outside the branch's recorded history fails the whole batch rather than answering from the latest state, even a batch that names no entry or one whose every entry is refused: `history_unavailable.engine.before_first_commit` or `history_unavailable.engine.after_latest_commit` names the end it missed, `history_unavailable.engine.undated_history` refuses an `as_of_time` over commits that record no wall-clock time, and `history_unavailable.engine.persistence_history` refuses history a retention policy pruned; setting both clocks at once is refused.\n\nItemwise batches return one positional item result per input item. The outer batch status summarizes whether all, some, or none of the items succeeded.",
       "docs": "/docs/json/batch_get",
       "cli": {
         "surface": "wire"
@@ -6226,6 +6258,22 @@
         {
           "code": "invalid_argument.engine.json_path_too_long",
           "docs": "https://stratadb.org/e/invalid_argument.engine.json_path_too_long"
+        },
+        {
+          "code": "history_unavailable.engine.persistence_history",
+          "docs": "https://stratadb.org/e/history_unavailable.engine.persistence_history"
+        },
+        {
+          "code": "history_unavailable.engine.before_first_commit",
+          "docs": "https://stratadb.org/e/history_unavailable.engine.before_first_commit"
+        },
+        {
+          "code": "history_unavailable.engine.after_latest_commit",
+          "docs": "https://stratadb.org/e/history_unavailable.engine.after_latest_commit"
+        },
+        {
+          "code": "history_unavailable.engine.undated_history",
+          "docs": "https://stratadb.org/e/history_unavailable.engine.undated_history"
         }
       ],
       "fixtures": {
@@ -6242,6 +6290,12 @@
             ],
             "request": "requests/v1/json/batch_get_as_of.json",
             "response": "responses/v1/json/batch_get_ok.json"
+          }
+        ],
+        "error_cases": [
+          {
+            "request": "requests/v1/json/batch_get_after_latest_commit.json",
+            "expected_error": "responses/v1/errors/json/batch_get_after_latest_commit.json"
           }
         ]
       },
@@ -7317,7 +7371,7 @@
       "kind": "batch.itemwise_read",
       "title": "Batch get KV values",
       "summary": "Read multiple KV values by key.",
-      "description": "Reads several KV keys and returns positional item results. Each item records whether the corresponding key was found and includes value metadata when present.\n\nItemwise batches return one positional item result per input item. The outer batch status summarizes whether all, some, or none of the items succeeded.",
+      "description": "Reads several KV keys and returns positional item results. Each item records whether the corresponding key was found and includes value metadata when present.\n\nEvery key is read from one snapshot, so a commit that lands while the batch runs is visible to every key or to none. With `as_of` (a position on the logical commit timeline) or `as_of_time` (a wall-clock instant), every key is read as of that one position, so a batch can hydrate the entries a version-pinned read named — a graph query at a version, say — without mixing in later state. Keys keep their order, a repeated key is answered again, and a key absent at that position is a miss. An instant outside the branch's recorded history fails the whole batch rather than answering from the latest state, even a batch that names no key or one whose every key is refused: `history_unavailable.engine.before_first_commit` or `history_unavailable.engine.after_latest_commit` names the end it missed, `history_unavailable.engine.undated_history` refuses an `as_of_time` over commits that record no wall-clock time, and `history_unavailable.engine.persistence_history` refuses history a retention policy pruned; setting both clocks at once is refused.\n\nItemwise batches return one positional item result per input item. The outer batch status summarizes whether all, some, or none of the items succeeded.",
       "docs": "/docs/kv/batch_get",
       "cli": {
         "surface": "wire"
@@ -7359,6 +7413,22 @@
         {
           "code": "invalid_argument.engine.kv_batch",
           "docs": "https://stratadb.org/e/invalid_argument.engine.kv_batch"
+        },
+        {
+          "code": "history_unavailable.engine.persistence_history",
+          "docs": "https://stratadb.org/e/history_unavailable.engine.persistence_history"
+        },
+        {
+          "code": "history_unavailable.engine.before_first_commit",
+          "docs": "https://stratadb.org/e/history_unavailable.engine.before_first_commit"
+        },
+        {
+          "code": "history_unavailable.engine.after_latest_commit",
+          "docs": "https://stratadb.org/e/history_unavailable.engine.after_latest_commit"
+        },
+        {
+          "code": "history_unavailable.engine.undated_history",
+          "docs": "https://stratadb.org/e/history_unavailable.engine.undated_history"
         }
       ],
       "fixtures": {
@@ -7366,6 +7436,22 @@
         "response": "responses/v1/kv/batch_get_ok.json",
         "setup": [
           "requests/v1/kv/put.json"
+        ],
+        "cases": [
+          {
+            "setup": [
+              "requests/v1/kv/put.json",
+              "requests/v1/setup/kv_put_a_two.json"
+            ],
+            "request": "requests/v1/kv/batch_get_as_of.json",
+            "response": "responses/v1/kv/batch_get_ok.json"
+          }
+        ],
+        "error_cases": [
+          {
+            "request": "requests/v1/kv/batch_get_after_latest_commit.json",
+            "expected_error": "responses/v1/errors/kv/batch_get_after_latest_commit.json"
+          }
         ]
       },
       "source": {
@@ -7686,6 +7772,18 @@
         {
           "code": "history_unavailable.engine.persistence_history",
           "docs": "https://stratadb.org/e/history_unavailable.engine.persistence_history"
+        },
+        {
+          "code": "history_unavailable.engine.before_first_commit",
+          "docs": "https://stratadb.org/e/history_unavailable.engine.before_first_commit"
+        },
+        {
+          "code": "history_unavailable.engine.after_latest_commit",
+          "docs": "https://stratadb.org/e/history_unavailable.engine.after_latest_commit"
+        },
+        {
+          "code": "history_unavailable.engine.undated_history",
+          "docs": "https://stratadb.org/e/history_unavailable.engine.undated_history"
         }
       ],
       "fixtures": {
@@ -7697,8 +7795,12 @@
         ],
         "error_cases": [
           {
-            "request": "requests/v1/kv/get_unretained_version.json",
-            "expected_error": "responses/v1/errors/kv/get_unretained_version.json"
+            "request": "requests/v1/kv/get_after_latest_commit.json",
+            "expected_error": "responses/v1/errors/kv/get_after_latest_commit.json"
+          },
+          {
+            "request": "requests/v1/kv/get_before_first_commit.json",
+            "expected_error": "responses/v1/errors/kv/get_before_first_commit.json"
           }
         ]
       },

@@ -1,5 +1,5 @@
 {
-  "count": 226,
+  "count": 229,
   "errors": [
     {
       "class": "invalid_argument",
@@ -867,12 +867,39 @@
     },
     {
       "class": "history_unavailable",
+      "code": "history_unavailable.engine.after_latest_commit",
+      "commit_outcome": "not_applicable",
+      "hint": "Request a time or version at or before the branch's latest commit, or use the latest state instead (omit `as_of` and `as_of_time` on a read, or fork without a version); a later point does not clamp to it.",
+      "message": "The requested time or version is after the branch's latest commit.",
+      "ref": "https://stratadb.org/e/history_unavailable.engine.after_latest_commit",
+      "retry_policy": "after_state_change"
+    },
+    {
+      "class": "history_unavailable",
+      "code": "history_unavailable.engine.before_first_commit",
+      "commit_outcome": "not_applicable",
+      "hint": "Request a time or version at or after the branch's first commit. `as_of_time` is the wall-clock time a commit was made, not a time inside your data; to replay history, pass `as_of` set to a commit's `timestamp`.",
+      "message": "The requested time or version is before the branch's first commit.",
+      "ref": "https://stratadb.org/e/history_unavailable.engine.before_first_commit",
+      "retry_policy": "never"
+    },
+    {
+      "class": "history_unavailable",
       "code": "history_unavailable.engine.persistence_history",
       "commit_outcome": "not_applicable",
       "hint": "Request history inside the retained window.",
       "message": "The requested resource was not found.",
       "ref": "https://stratadb.org/e/history_unavailable.engine.persistence_history",
       "retry_policy": "after_state_change"
+    },
+    {
+      "class": "history_unavailable",
+      "code": "history_unavailable.engine.undated_history",
+      "commit_outcome": "not_applicable",
+      "hint": "Pass `as_of` set to a commit's `timestamp` instead; these commits have no recorded wall-clock time (they predate its recording, or a crash lost it), so `as_of_time` cannot place them.",
+      "message": "The requested wall-clock time falls among commits that record no wall-clock time.",
+      "ref": "https://stratadb.org/e/history_unavailable.engine.undated_history",
+      "retry_policy": "never"
     },
     {
       "class": "unsupported",

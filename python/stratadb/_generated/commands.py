@@ -245,9 +245,9 @@ class Commands:
         return models.BranchItem.from_wire(data)
 
     def branch_fork_at_timestamp(self, source, branch, timestamp):
-        """Fork a new branch from a retained source timestamp.
+        """Fork a new branch from a retained source commit timestamp.
 
-        Errors: failed_precondition.engine.runtime_closed, not_found.engine.branch, invalid_argument.engine.branch_name, invalid_argument.engine.branch_name_reserved, already_exists.engine.branch, history_unavailable.engine.persistence_history
+        Errors: failed_precondition.engine.runtime_closed, not_found.engine.branch, invalid_argument.engine.branch_name, invalid_argument.engine.branch_name_reserved, already_exists.engine.branch, history_unavailable.engine.persistence_history, history_unavailable.engine.before_first_commit, history_unavailable.engine.after_latest_commit
         """
         cmd = {'type': 'branch_fork_at_timestamp'}
         cmd['source'] = source
@@ -259,7 +259,7 @@ class Commands:
     def branch_fork_at_version(self, source, branch, version):
         """Fork a new branch from a retained source commit version.
 
-        Errors: failed_precondition.engine.runtime_closed, not_found.engine.branch, invalid_argument.engine.branch_name, invalid_argument.engine.branch_name_reserved, already_exists.engine.branch, history_unavailable.engine.persistence_history
+        Errors: failed_precondition.engine.runtime_closed, not_found.engine.branch, invalid_argument.engine.branch_name, invalid_argument.engine.branch_name_reserved, already_exists.engine.branch, history_unavailable.engine.persistence_history, history_unavailable.engine.before_first_commit, history_unavailable.engine.after_latest_commit
         """
         cmd = {'type': 'branch_fork_at_version'}
         cmd['source'] = source
@@ -1202,7 +1202,7 @@ class Commands:
     def json_batch_get(self, entries, *, as_of=None, as_of_time=None, branch=None, space=None):
         """Read multiple JSON values by document and path.
 
-        Errors: failed_precondition.engine.runtime_closed, not_found.engine.branch, invalid_argument.engine.product_space, invalid_argument.engine.json_document_id, invalid_argument.engine.json_path, invalid_argument.engine.json_path_too_long
+        Errors: failed_precondition.engine.runtime_closed, not_found.engine.branch, invalid_argument.engine.product_space, invalid_argument.engine.json_document_id, invalid_argument.engine.json_path, invalid_argument.engine.json_path_too_long, history_unavailable.engine.persistence_history, history_unavailable.engine.before_first_commit, history_unavailable.engine.after_latest_commit, history_unavailable.engine.undated_history
         """
         cmd = {'type': 'json_batch_get'}
         cmd['entries'] = [{'key': _x['key'], 'path': _x['path']} for _x in (entries or [])]
@@ -1456,13 +1456,17 @@ class Commands:
         data = self._core.data(cmd)
         return models.BatchResult5.from_wire(data)
 
-    def kv_batch_get(self, keys, *, branch=None, space=None):
+    def kv_batch_get(self, keys, *, as_of=None, as_of_time=None, branch=None, space=None):
         """Read multiple KV values by key.
 
-        Errors: failed_precondition.engine.runtime_closed, not_found.engine.branch, invalid_argument.engine.product_space, invalid_argument.engine.kv_key, invalid_argument.engine.kv_batch
+        Errors: failed_precondition.engine.runtime_closed, not_found.engine.branch, invalid_argument.engine.product_space, invalid_argument.engine.kv_key, invalid_argument.engine.kv_batch, history_unavailable.engine.persistence_history, history_unavailable.engine.before_first_commit, history_unavailable.engine.after_latest_commit, history_unavailable.engine.undated_history
         """
         cmd = {'type': 'kv_batch_get'}
         cmd['keys'] = [_wire.b64e(_x) for _x in (keys or [])]
+        if as_of is not None:
+            cmd['as_of'] = as_of
+        if as_of_time is not None:
+            cmd['as_of_time'] = as_of_time
         if branch is not None:
             cmd['branch'] = branch
         if space is not None:
@@ -1534,7 +1538,7 @@ class Commands:
     def kv_get(self, key, *, as_of=None, as_of_time=None, branch=None, space=None):
         """Read the current or historical value for one KV key.
 
-        Errors: failed_precondition.engine.runtime_closed, not_found.engine.branch, invalid_argument.engine.product_space, invalid_argument.engine.kv_key, history_unavailable.engine.persistence_history
+        Errors: failed_precondition.engine.runtime_closed, not_found.engine.branch, invalid_argument.engine.product_space, invalid_argument.engine.kv_key, history_unavailable.engine.persistence_history, history_unavailable.engine.before_first_commit, history_unavailable.engine.after_latest_commit, history_unavailable.engine.undated_history
         """
         cmd = {'type': 'kv_get'}
         cmd['key'] = _wire.b64e(key)

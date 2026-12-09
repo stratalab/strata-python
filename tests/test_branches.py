@@ -33,26 +33,47 @@ def identities(entities):
 # --- diff ---------------------------------------------------------------------
 
 
-def test_a_fork_source_cannot_be_deleted_while_its_fork_lives(tmp_path):
-    # strata-core #3196: deleting a branch another branch was forked from used
-    # to read as a retry-later failure; it is a permanent precondition, and the
-    # remedy is to delete the child first. (Durable only — a cache database
-    # holds no persistence claims to depend on.)
-    db = stratadb.open(str(tmp_path / "db"))
+@pytest.mark.parametrize("anchor", ["head", "version", "timestamp"])
+def test_a_fork_outlives_its_deleted_source(tmp_path, anchor):
+    # Engines 1.2.3 to 1.2.7 refused to delete a branch a live fork came from
+    # (`failed_precondition.engine.branch_has_children`), because a fork whose
+    # rows were copied was rebuilt from its source on recovery. 1.2.8 makes a
+    # fork durable from the moment it is made (strata-core #3795), so the
+    # source deletes and the fork keeps its data. Recovery is the part that
+    # needed the source, so the claim is only proven across a reopen, and only
+    # on a durable database.
+    path = str(tmp_path / "db")
+    db = stratadb.open(path)
     try:
         db.kv.put("k", "v")
         db.branches.fork("default", "parent")
-        db.at(branch="parent").kv.put("p", "v")
-        db.branches.fork("parent", "child")
+        first = db.at(branch="parent").kv.put("p", "v1")
+        db.at(branch="parent").kv.put("p", "v2")
+        if anchor == "head":
+            db.branches.fork("parent", "child")
+            inherited = b"v2"
+        else:
+            fork_at = getattr(db.branches, f"fork_at_{anchor}")
+            fork_at("parent", "child", getattr(first.commit, anchor))
+            inherited = b"v1"
 
-        with pytest.raises(errors.FailedPreconditionError) as excinfo:
-            db.branches.delete("parent")
-        assert excinfo.value.code == "failed_precondition.engine.branch_has_children"
-        assert "parent" in {b.name for b in db.branches.list()}  # nothing happened
+        db.branches.delete("parent")
+        assert {b.name for b in db.branches.list()} == {"default", "child"}
+    finally:
+        db.close()
 
-        db.branches.delete("child")
-        db.branches.delete("parent")  # the child gone, the source goes
-        assert {b.name for b in db.branches.list()} == {"default"}
+    db = stratadb.open(path)
+    try:
+        child = db.at(branch="child")
+        assert child.kv.get("k") == b"v"  # inherited through two forks
+        assert child.kv.get("p") == inherited
+        # Its inherited history came along too, readable both ways.
+        versions = [row.value for row in child.kv.history("p")]
+        assert versions == ([b"v2", b"v1"] if anchor == "head" else [b"v1"])
+        assert child.kv.get("p", as_of=first.commit.timestamp) == b"v1"
+        child.kv.put("after", "x")  # and it is still writable
+        assert child.kv.get("after") == b"x"
+        assert {b.name for b in db.branches.list()} == {"default", "child"}
     finally:
         db.close()
 
@@ -119,15 +140,39 @@ def test_diff_as_of_compares_both_branches_at_a_commit(db):
 
 
 def test_diff_as_of_must_lie_within_both_branches_history(db):
-    # An as_of newer than a branch's latest commit is outside its retained
-    # history (the same rule every as_of read follows), so a diff at a
-    # timestamp only the *other* branch has reached is refused.
+    # An as_of newer than a branch's latest commit is outside its history (the
+    # same rule every as_of read follows), so a diff at a timestamp only the
+    # *other* branch has reached is refused. Engine 1.2.8 says which end was
+    # missed instead of reporting pruned history (strata-core #3588).
     db.kv.put("seed", "v")
     db.branches.fork("default", "quiet-target")
     later = db.at(branch="quiet-target").kv.put("a", "1")
     with pytest.raises(errors.HistoryUnavailableError) as excinfo:
         db.branches.diff("default", "quiet-target", as_of=later.commit.timestamp)
-    assert excinfo.value.code == "history_unavailable.engine.persistence_history"
+    assert excinfo.value.code == "history_unavailable.engine.after_latest_commit"
+
+
+@pytest.mark.parametrize("anchor", ["version", "timestamp"])
+def test_fork_anchor_outside_the_source_history_is_refused(db, anchor):
+    # A fork anchored before the source's first commit or after its latest used
+    # to be `persistence_history`; 1.2.8 names the end, and a point past the
+    # latest commit is refused rather than quietly forking the current state.
+    receipt = db.kv.put("k", "v")
+    latest = getattr(receipt.commit, anchor)
+    fork_at = getattr(db.branches, f"fork_at_{anchor}")
+
+    with pytest.raises(errors.HistoryUnavailableError) as excinfo:
+        fork_at("default", "too-early", 0)
+    assert excinfo.value.code == "history_unavailable.engine.before_first_commit"
+    with pytest.raises(errors.HistoryUnavailableError) as excinfo:
+        fork_at("default", "too-late", latest + 1_000)
+    assert excinfo.value.code == "history_unavailable.engine.after_latest_commit"
+
+    # Neither refusal left a branch behind, and the same anchor inside the
+    # history still forks.
+    assert [b.name for b in db.branches.list()] == ["default"]
+    fork_at("default", "in-range", latest)
+    assert db.at(branch="in-range").kv.get("k") == b"v"
 
 
 def test_diff_spans_spaces(db):

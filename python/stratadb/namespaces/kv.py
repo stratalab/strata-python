@@ -56,9 +56,12 @@ class KVNamespace(Namespace):
         Time travel takes either clock, never both (see :mod:`stratadb.clock`):
         ``as_of`` is a commit ``timestamp`` — a position on the logical commit
         timeline, never a date; ``as_of_time`` is a wall-clock instant (a
-        ``datetime``, ``date``, ISO string, or epoch micros). An ``as_of_time``
-        outside the branch's dated history raises rather than clamping, so
-        omit both to read the latest.
+        ``datetime``, ``date``, ISO string, or epoch micros). A point outside
+        the branch's history raises
+        :class:`~stratadb.errors.HistoryUnavailableError` rather than clamping,
+        and the code names the end it missed (engine 1.2.8):
+        ``…before_first_commit`` or ``…after_latest_commit`` — which is where
+        ``datetime.now()`` lands, so omit both to read the latest.
 
         Examples:
             >>> _ = db.kv.put("greeting", "hello")
@@ -227,15 +230,29 @@ class KVNamespace(Namespace):
         """
         return BatchResult.from_wire(self._c.kv_batch_put(_kv_entries(entries), **self._scope))
 
-    def get_many(self, keys: Sequence[str | bytes]) -> list[Optional[bytes]]:
+    def get_many(
+        self,
+        keys: Sequence[str | bytes],
+        *,
+        as_of: Optional[int] = None,
+        as_of_time: Optional[TimeLike] = None,
+    ) -> list[Optional[bytes]]:
         """Reads many keys; returns value bytes or ``None`` per key, in order.
+
+        Every key is read from one snapshot, so a batch cannot straddle a
+        concurrent write. Takes either clock (engine 1.2.8), on the same terms
+        as :meth:`get`: with ``as_of`` or ``as_of_time`` every key is read as
+        of that one position, and a key that did not exist yet is ``None`` in
+        place.
 
         Examples:
             >>> _ = db.kv.put_many([{"key": "a", "value": "1"}, {"key": "b", "value": "2"}])
             >>> db.kv.get_many(["a", "b", "missing"])
             [b'1', b'2', None]
         """
-        result = self._c.kv_batch_get(list(keys), **self._scope)
+        result = self._c.kv_batch_get(
+            list(keys), **self._temporal(as_of, as_of_time), **self._scope
+        )
         out: list[Optional[bytes]] = [None] * len(result.items)
         for item in result.items:
             out[item.index] = (
