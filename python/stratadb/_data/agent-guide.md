@@ -231,6 +231,7 @@ stratadb.to_datetime(receipt.commit.committed_at)  # -> aware UTC datetime; .ast
 db.kv.get("k", as_of_time=receipt.commit.committed_at)  # b'v1' — the commit at or before that instant
 # as_of_time also takes a datetime, a date, or an ISO string ("2026-09-05 15:00"),
 # but only reaches instants inside this branch's dated history — see the gotchas.
+db.kv.get_many(["k", "absent"], as_of=receipt.commit.timestamp)  # [b'v1', None] — a batch pins every key to one position (engine 1.2.8+)
 ```
 
 Every read that takes `as_of` also takes `as_of_time`; passing both raises
@@ -349,12 +350,20 @@ Exact failure modes worth recognizing up front (match on the `.code`, not the me
   `unavailable.engine.persistence`, which reads as a retryable outage but is
   permanent. Upgrade every reader of a shared database together, and copy the
   directory first if you need a way back.
-- **`as_of_time` does not clamp.** An instant outside the branch's dated history
-  raises `HistoryUnavailableError` (`history_unavailable.engine.persistence_history`)
-  at *both* ends — including `datetime.now()`, which is past the newest commit.
-  Omit both clocks to read the latest state. The dated window is only as wide as
-  the database's own history, and commits written before engine 1.2.1 have no
-  instant at all (`committed_at is None`).
+- **`as_of` and `as_of_time` do not clamp.** A point outside the branch's history
+  raises `HistoryUnavailableError` at *both* ends, and since engine 1.2.8 the
+  code names the end it missed: `history_unavailable.engine.after_latest_commit`
+  — where `datetime.now()` lands, being past the newest commit — or
+  `…before_first_commit`. Omit both clocks to read the latest state. A fork
+  anchored outside the source's history (`fork_at_version`, `fork_at_timestamp`)
+  gets the same two codes instead of forking the current state.
+  `…undated_history` means the instant falls among commits with no recorded
+  time (`committed_at is None`: written before engine 1.2.1, or lost to a
+  crash) — address those with `as_of`. `…persistence_history`, which covered
+  all of these before 1.2.8, now means history that was really pruned. Catch
+  the class; read the code to pick the remedy. `after_latest_commit` reports
+  `retryable=True` because a later commit can make the same point valid, which
+  is no reason to loop on it.
 - **`open()` needs an explicit target.** `stratadb.open()` with neither a path nor
   `cache=True` raises `InvalidArgumentError` (`invalid_argument.cli.no_database`) —
   Strata never opens the current directory implicitly. Pass a path, set `STRATA_DB`

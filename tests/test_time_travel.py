@@ -141,16 +141,51 @@ def test_a_calendar_date_is_local_midnight_at_the_wire(db, two_commits):
 def test_as_of_time_past_the_newest_commit_raises(db, two_commits):
     # The trap worth naming: "now" is past the newest commit, so the most
     # natural-looking call raises instead of returning the latest value.
+    # Engine 1.2.8 names the end it missed (strata-core #3588): this used to be
+    # `persistence_history`, whose hint said to stay inside a retained window
+    # even though nothing had been pruned.
     for when in (datetime.now(timezone.utc), two_commits[1].commit.committed_at + 1_000_000):
         with pytest.raises(errors.HistoryUnavailableError) as excinfo:
             db.kv.get("k", as_of_time=when)
-        assert excinfo.value.code == "history_unavailable.engine.persistence_history"
+        assert excinfo.value.code == "history_unavailable.engine.after_latest_commit"
     assert db.kv.get("k") == b"v2"  # omitting both clocks is how you read latest
 
 
 def test_as_of_time_before_the_dated_history_raises(db, two_commits):
-    with pytest.raises(errors.HistoryUnavailableError):
-        db.kv.get("k", as_of_time=0)
+    for when in (0, two_commits[0].commit.committed_at - 1_000_000):
+        with pytest.raises(errors.HistoryUnavailableError) as excinfo:
+            db.kv.get("k", as_of_time=when)
+        assert excinfo.value.code == "history_unavailable.engine.before_first_commit"
+
+
+def test_as_of_outside_the_commit_timeline_names_the_end_it_missed(db, two_commits):
+    # The logical clock gets the same two answers as the wall clock.
+    with pytest.raises(errors.HistoryUnavailableError) as excinfo:
+        db.kv.get("k", as_of=0)
+    assert excinfo.value.code == "history_unavailable.engine.before_first_commit"
+    with pytest.raises(errors.HistoryUnavailableError) as excinfo:
+        db.kv.get("k", as_of=two_commits[1].commit.timestamp + 1)
+    assert excinfo.value.code == "history_unavailable.engine.after_latest_commit"
+
+
+def test_the_two_ends_of_history_differ_in_whether_waiting_helps(db, two_commits):
+    # A point after the latest commit can become valid once the branch commits
+    # again, so the engine marks it `after_state_change`; a point before the
+    # first commit never will. Neither is a reason to loop on the same call.
+    with pytest.raises(errors.HistoryUnavailableError) as early:
+        db.kv.get("k", as_of=0)
+    assert (early.value.retry_policy, early.value.retryable) == ("never", False)
+
+    beyond = two_commits[1].commit.timestamp + 1
+    with pytest.raises(errors.HistoryUnavailableError) as late:
+        db.kv.get("k", as_of=beyond)
+    assert late.value.retry_policy == "after_state_change"
+    third = db.kv.put("k", "v3")  # the state change the policy is talking about
+    assert third.commit.timestamp >= beyond
+    # The same request now lands inside the history: on the new commit if the
+    # counter moved by one, on the one before it otherwise.
+    expected = b"v3" if third.commit.timestamp == beyond else b"v2"
+    assert db.kv.get("k", as_of=beyond) == expected
 
 
 # --- the two clocks stay apart ---------------------------------------------

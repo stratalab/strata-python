@@ -121,7 +121,12 @@ class BranchesNamespace(Namespace):
         """Forks ``name`` from ``source`` at a specific retained commit version.
 
         The version comes from a write receipt (``receipt.commit.version``); the
-        fork sees ``source``'s history up to and including that commit.
+        fork sees ``source``'s history up to and including that commit. A
+        version before the source's first commit or after its latest raises
+        :class:`~stratadb.errors.HistoryUnavailableError`
+        (``…before_first_commit`` / ``…after_latest_commit``, engine 1.2.8)
+        rather than forking the current state; the same goes for
+        :meth:`fork_at_timestamp`.
 
         Examples:
             >>> base = db.kv.put("greeting", "original")  # The receipt carries this commit's version.
@@ -133,14 +138,17 @@ class BranchesNamespace(Namespace):
         return self.fork(source, name, version=version)
 
     def fork_at_timestamp(self, source: str, name: str, timestamp: int) -> Any:
-        """Forks ``name`` from ``source`` as of a commit timestamp (microseconds).
+        """Forks ``name`` from ``source`` as of a commit timestamp.
 
-        The timestamp comes from a write receipt (``receipt.commit.timestamp``).
+        The timestamp is a position on the logical commit timeline — the
+        ``timestamp`` a write receipt (``receipt.commit.timestamp``) or a
+        ``history`` row carries. It is a per-commit counter: never microseconds,
+        and not the wall-clock ``committed_at`` beside it.
 
         Examples:
-            >>> base = db.kv.put("greeting", "original")  # The receipt carries this commit's timestamp (microseconds).
+            >>> base = db.kv.put("greeting", "original")  # The receipt's commit timestamp is this commit's position on the logical commit timeline.
             >>> _ = db.kv.put("greeting", "updated")
-            >>> _ = db.branches.fork_at_timestamp("default", "snapshot", base.commit.timestamp)  # snapshot forks default's history as of that instant.
+            >>> _ = db.branches.fork_at_timestamp("default", "snapshot", base.commit.timestamp)  # snapshot forks default's history as of that commit.
             >>> db.at(branch="snapshot").kv.get("greeting")
             b'original'
         """
@@ -149,12 +157,15 @@ class BranchesNamespace(Namespace):
     def delete(self, name: str) -> Any:
         """Deletes a branch.
 
-        A branch that is the source of a live fork cannot be deleted while the
-        fork depends on it: :class:`~stratadb.errors.FailedPreconditionError`
-        (``failed_precondition.engine.branch_has_children``, engine 1.2.3 —
-        it used to read as a retry-later failure). Delete the children first.
-        The ``default`` branch can never be deleted
-        (``invalid_argument.engine.branch_delete``).
+        A branch that other branches were forked from can be deleted while
+        they live (engine 1.2.8): a fork is durable from the moment it is made,
+        so it keeps its inherited data and history without its source. Engines
+        1.2.3 to 1.2.7 refused that on a durable database with
+        :class:`~stratadb.errors.FailedPreconditionError`
+        (``failed_precondition.engine.branch_has_children``). The code remains
+        for the rare case where a fork's inherited data could not be recorded
+        durably; the delete then changes nothing. The ``default`` branch can
+        never be deleted (``invalid_argument.engine.branch_delete``).
 
         Examples:
             >>> _ = db.branches.create("temp")

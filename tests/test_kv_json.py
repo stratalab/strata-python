@@ -82,6 +82,52 @@ def test_kv_batch_ops(db):
     assert db.kv.get("x") is None
 
 
+def test_kv_batch_reads_can_be_pinned_to_a_version(db):
+    # strata-core #3581 (engine 1.2.8): the kv batch read takes either clock, on
+    # the same terms as kv.get, and reads every key as of that one position.
+    first = db.kv.put_many({"a": "1", "b": "1"})
+    db.kv.put("a", "2")
+    db.kv.put("later", "3")
+
+    assert db.kv.get_many(["a", "b", "later"]) == [b"2", b"1", b"3"]
+    # A key written after the pin is absent *in place*, never skipped, so the
+    # answer stays positional.
+    pinned = db.kv.get_many(["a", "later", "b"], as_of=first.commit.timestamp)
+    assert pinned == [b"1", None, b"1"]
+
+    at_time = db.kv.get_many(["a", "later", "b"], as_of_time=first.commit.committed_at)
+    assert at_time == [b"1", None, b"1"]
+    with pytest.raises(errors.InvalidArgumentError) as excinfo:
+        db.kv.get_many(["a"], as_of=first.commit.timestamp, as_of_time=first.commit.committed_at)
+    assert excinfo.value.code == "invalid_argument.executor.as_of_conflict"
+
+
+def test_kv_batch_read_outside_history_is_refused_not_clamped(db):
+    last = db.kv.put("k", "v")
+    beyond = last.commit.timestamp + 1_000
+    with pytest.raises(errors.HistoryUnavailableError) as excinfo:
+        db.kv.get_many(["k"], as_of=beyond)
+    assert excinfo.value.code == "history_unavailable.engine.after_latest_commit"
+    # strata-core #3763: a pinned batch that reads no key still checks its
+    # position, so an empty batch cannot report success at a point that is not
+    # in the branch's history.
+    with pytest.raises(errors.HistoryUnavailableError) as excinfo:
+        db.kv.get_many([], as_of=beyond)
+    assert excinfo.value.code == "history_unavailable.engine.after_latest_commit"
+    assert db.kv.get_many([]) == []
+
+
+def test_kv_batch_read_rejects_a_datetime_as_as_of(db):
+    # The batch read goes through the same clock guard as every other read:
+    # a datetime handed to as_of names the argument the caller wanted.
+    from datetime import datetime, timezone
+
+    db.kv.put("k", "v")
+    with pytest.raises(errors.InvalidArgumentError) as excinfo:
+        db.kv.get_many(["k"], as_of=datetime.now(timezone.utc))
+    assert excinfo.value.code == "invalid_argument.sdk.as_of_kind"
+
+
 def test_kv_history_and_miss(db):
     db.kv.put("k", "1")
     db.kv.put("k", "2")
