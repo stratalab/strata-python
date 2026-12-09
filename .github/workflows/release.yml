@@ -56,7 +56,11 @@ jobs:
           path: dist
 
   macos:
-    runs-on: macos-14
+    # One arm64 runner builds both targets; x86_64 is cross-compiled. Pinned
+    # to a version, so a retired image fails here at startup ("The
+    # configuration ... is not supported") and the label needs moving on:
+    # macos-14 went that way in November 2026.
+    runs-on: macos-15
     strategy:
       fail-fast: false
       matrix:
